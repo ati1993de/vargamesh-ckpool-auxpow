@@ -1,4 +1,6 @@
-# VargaMesh CKPool AuxPoW — fixed 1% BTC fee
+# VargaMesh CKPool AuxPoW
+
+**Bitcoin parent · VargaMesh child · SHA-256d merged mining · GPLv3**
 
 Bitcoin-parent / VargaMesh-child SHA-256d merged mining, built on CKPool.
 
@@ -47,6 +49,11 @@ not a protocol-level fee on independent VMESH/BTC miners.
 
 ## Integration
 
+This repository is a reference integration, not the live pool deployment.
+The BTC payout in address-SOLO mode is tied to a validated BTC miner
+username; the child destination is configured separately in the bridge.
+It does not automatically bind an arbitrary BTC username to a VMESH wallet.
+
 Parent chain: Bitcoin. Child chain: VMESH. Algorithm: SHA-256d. Mining:
 AuxPoW merged mining.
 
@@ -57,20 +64,79 @@ VMESH-specific CKPool config keys:
 - `vmeshcanddir`
 - `vmeshsubmit`
 
-The example `examples/ckpool-vmesh.example.conf` contains no developer
+The example `examples/ckpool-vmesh.example.conf` binds to loopback by default and contains no developer
 fee override. Configure the miner/pool `btcaddress` and RPC credentials
 separately from the mandatory fee address. Use `-B` to pay a valid BTC
-miner username in SOLO mode.
+miner username in SOLO mode. Keep RPC private and the bridge candidate
+directory writable only by the pool operator/service account. Configure
+`vmeshsubmit` as an absolute executable filename, without shell arguments.
+The helper receives a single literal candidate path.
+
+### Build and stage
+
+On a Debian/Ubuntu build host:
+
+```sh
+sudo apt-get install build-essential autoconf automake libtool pkg-config yasm libzmq3-dev libcap2-dev libssl-dev
+./autogen.sh
+./configure
+make -j2
+./src/ckpool -h
+```
+
+Both the default `ckpool.conf` and the merged example intentionally contain
+placeholders and loopback binding, with no upstream payout address. Other
+legacy upstream sample configurations are retained for context; proxy and
+remote modes are not accepted by this fee-protected build.
+
+Copy the example configuration to a private location and replace every
+placeholder. Start only with a matching bridge and valid current VMESH
+child state. The public example is not an immediately runnable mainnet
+configuration. Expose a Stratum port deliberately only after testing; do
+not expose the Bitcoin or VMESH RPC port. The bridge must revalidate exact
+integer child targets, coinbase outputs, parent proof and native consensus
+before submission. CKPool difficulty checks are candidate prefilters, not
+consensus proof. See [VargaMesh Core v0.3.3 AuxPoW validation](https://github.com/ati1993de/vargamesh-core/blob/v0.3.3/src/auxpow.cpp).
+
 
 Tests: `cc -std=gnu11 -Wall -Wextra -Werror -Isrc tests/test_fixed_fee.c -o /tmp/test-fixed-fee && /tmp/test-fixed-fee`
-and CI build on GitHub Actions.
+plus `cc -std=gnu11 -Wall -Wextra -Werror -Isrc tests/test_auxpow_safety.c -o /tmp/test-auxpow-safety && /tmp/test-auxpow-safety`
+and CI build on GitHub Actions. These tests are isolated; they do not prove
+a live block or payout. The fixed mainnet BTC recipient means the
+unmodified binary is not a regtest payout test. Experimental optional
+Fractal multi-AuxPoW fields remain in the source but are outside the
+supported BTC+VMESH reference setup documented here.
+
+## Public mining alternatives
+
+- [MiningHashPool](https://mininghashpool.com/) operates separate BTC, BCH
+  and VMESH mining pools. Use its [connection guide](https://mininghashpool.com/connect/)
+  for current ports, supported protocols, fees and payout rules. These are
+  independent services, not this source fork or the same merged payout model.
+- [VargaMesh MergedSOLO](https://mergedsolo.vargamesh.com/) documents the live
+  BTC+VMESH merged-mining service. Its production configuration and published
+  fee policy are separate from this reference build.
+- [VargaMesh](https://vargamesh.com/) is the official VMESH project.
+
+### Deutsch
+
+Dieses Repository ist eine Referenzintegration für BTC als Elternkette und
+VMESH als AuxPoW-Kindkette. Die unveränderte öffentliche Version enthält
+1 % BTC-Entwicklergebühr im Eltern-Coinbase und setzt eine passende Bridge
+für die eigenständige 1 % VMESH-Entwicklergebühr voraus. Das ist keine
+Konsensgebühr und keine Aussage über die Gebühren anderer Pools. Die
+Bitcoin-Adresse allein bindet keine VMESH-Auszahlungsadresse.
+[MiningHashPool](https://mininghashpool.com/connect/) bietet eigenständige
+Pools; [MergedSOLO](https://mergedsolo.vargamesh.com/) dokumentiert den
+separat betriebenen BTC+VMESH-Pool. Aktuelle Verbindungsdaten und Gebühren
+immer bei dem tatsächlich verwendeten Dienst prüfen.
 
 This public repo does not ship the private Varga-Tech production deployment,
 per-miner VMESH SOLO binding, secrets, RPC passwords, cookies, or production
 infrastructure paths. Verify coinbase outputs on both chains on a staging node
 before rolling out to production.
 
-VargaMesh: https://vargacoin.com/
+VargaMesh: https://vargamesh.com/
 
 VargaMesh Core: https://github.com/ati1993de/vargamesh-core
 

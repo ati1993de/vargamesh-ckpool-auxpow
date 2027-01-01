@@ -26,6 +26,7 @@
 
 #include "ckpool.h"
 #include "fixed_fee.h"
+#include "auxpow_safety.h"
 #include "libckpool.h"
 #include "bitcoin.h"
 #include "sha2.h"
@@ -546,7 +547,7 @@ static bool vmesh_prepare_work(ckpool_t *ckp, workbase_t *wb, uchar commitment[4
 	if (!ckp->vmeshmerged)
 		return false;
 
-	root = json_load_file(ckp->vmeshstate, JSON_DISABLE_EOF_CHECK, &err);
+	root = json_load_file(ckp->vmeshstate, JSON_REJECT_DUPLICATES, &err);
 	if (!root) {
 		LOGERR("VMESHMM: Unable to read state %s line %d: %s",
 		       ckp->vmeshstate, err.line, err.text);
@@ -556,7 +557,7 @@ static bool vmesh_prepare_work(ckpool_t *ckp, workbase_t *wb, uchar commitment[4
 	child_hash = json_string_value(json_object_get(root, "child_hash"));
 	jdiff = json_object_get(root, "network_diff");
 
-	if (!child_hash || strlen(child_hash) != 64) {
+	if (!auxpow_valid_hash(child_hash)) {
 		LOGERR("VMESHMM: Invalid or missing child_hash in %s", ckp->vmeshstate);
 		json_decref(root);
 		return false;
@@ -570,7 +571,7 @@ static bool vmesh_prepare_work(ckpool_t *ckp, workbase_t *wb, uchar commitment[4
 
 	vmeshdiff = json_number_value(jdiff);
 
-	if (vmeshdiff <= 0) {
+	if (!auxpow_valid_difficulty(vmeshdiff)) {
 		LOGERR("VMESHMM: Invalid VMESH network difficulty %.8f", vmeshdiff);
 		json_decref(root);
 		return false;
@@ -640,7 +641,7 @@ static bool multiaux_prepare_work(ckpool_t *ckp, workbase_t *wb, uchar commitmen
 	if (access(ckp->multiauxstate, R_OK))
 		return false;
 
-	root = json_load_file(ckp->multiauxstate, JSON_DISABLE_EOF_CHECK, &err);
+	root = json_load_file(ckp->multiauxstate, JSON_REJECT_DUPLICATES, &err);
 	if (!root) {
 		LOGERR("MULTIAUX: Unable to read state %s line %d: %s",
 		       ckp->multiauxstate, err.line, err.text);
@@ -655,9 +656,9 @@ static bool multiaux_prepare_work(ckpool_t *ckp, workbase_t *wb, uchar commitmen
 	jsize = json_object_get(root, "aux_tree_size");
 	jnonce = json_object_get(root, "aux_nonce");
 
-	if (!vmesh_hash || strlen(vmesh_hash) != 64 ||
-	    !fb_hash || strlen(fb_hash) != 64 ||
-	    !aux_root || strlen(aux_root) != 64 ||
+	if (!auxpow_valid_hash(vmesh_hash) ||
+	    !auxpow_valid_hash(fb_hash) ||
+	    !auxpow_valid_hash(aux_root) ||
 	    !jvmeshdiff || !json_is_number(jvmeshdiff) ||
 	    !jfbdiff || !json_is_number(jfbdiff) ||
 	    !jsize || !json_is_integer(jsize) ||
@@ -672,7 +673,8 @@ static bool multiaux_prepare_work(ckpool_t *ckp, workbase_t *wb, uchar commitmen
 	tree_size = (uint32_t)json_integer_value(jsize);
 	nonce = (uint32_t)json_integer_value(jnonce);
 
-	if (vmeshdiff <= 0 || fbdiff <= 0 || tree_size != 16 || nonce != 0) {
+	if (!auxpow_valid_difficulty(vmeshdiff) || !auxpow_valid_difficulty(fbdiff) ||
+	    json_integer_value(jsize) != 16 || json_integer_value(jnonce) != 0) {
 		LOGERR("MULTIAUX: Invalid diff/tree parameters rub=%.8f fb=%.8f size=%u nonce=%u",
 		       vmeshdiff, fbdiff, tree_size, nonce);
 		json_decref(root);
@@ -736,7 +738,6 @@ static void vmesh_submit_candidate(ckpool_t *ckp, const workbase_t *wb,
 	char headerhex[161] = {};
 	char *coinbasehex;
 	char path[1024];
-	char command[2048];
 	int i, rc;
 
 	if (!ckp->vmeshmerged || !wb->vmeshmerged)
@@ -783,8 +784,13 @@ static void vmesh_submit_candidate(ckpool_t *ckp, const workbase_t *wb,
 
 	json_object_set_new(root, "parent_merkle_branch", branches);
 
-	snprintf(path, sizeof(path), "%s/%s-%s.json",
-		 ckp->vmeshcanddir, wb->vmesh_child_hash, parent_hash);
+	if (!auxpow_candidate_path(path, sizeof(path), ckp->vmeshcanddir,
+				 wb->vmesh_child_hash, NULL, parent_hash)) {
+		LOGERR("VMESHMM: Invalid or too long candidate path");
+		json_decref(root);
+		free(coinbasehex);
+		return;
+	}
 
 	if (json_dump_file(root, path, JSON_COMPACT | JSON_SORT_KEYS)) {
 		LOGERR("VMESHMM: Failed writing candidate %s", path);
@@ -804,10 +810,7 @@ static void vmesh_submit_candidate(ckpool_t *ckp, const workbase_t *wb,
 	 * Candidate frequency is extremely low compared with normal shares,
 	 * therefore a synchronous local helper is intentional here.
 	 */
-	snprintf(command, sizeof(command), "%s %s",
-		 ckp->vmeshsubmit, path);
-
-	rc = system(command);
+	rc = auxpow_run_helper(ckp->vmeshsubmit, path);
 
 	if (rc)
 		LOGERR("VMESHMM: submit helper returned rc=%d for %s", rc, path);
@@ -831,7 +834,6 @@ static void multiaux_submit_candidate(ckpool_t *ckp, const workbase_t *wb,
 	char headerhex[161] = {};
 	char *coinbasehex;
 	char path[1024];
-	char command[2048];
 	int i, rc;
 
 	if (!ckp->fbmerged || !wb->fbmerged || !wb->vmeshmerged)
@@ -870,8 +872,13 @@ static void multiaux_submit_candidate(ckpool_t *ckp, const workbase_t *wb,
 	}
 	json_object_set_new(root, "parent_merkle_branch", branches);
 
-	snprintf(path, sizeof(path), "%s/%s-%s-%s.json",
-		 ckp->multiauxcanddir, wb->vmesh_child_hash, wb->fb_child_hash, parent_hash);
+	if (!auxpow_candidate_path(path, sizeof(path), ckp->multiauxcanddir,
+				 wb->vmesh_child_hash, wb->fb_child_hash, parent_hash)) {
+		LOGERR("MULTIAUX: Invalid or too long candidate path");
+		json_decref(root);
+		free(coinbasehex);
+		return;
+	}
 
 	if (json_dump_file(root, path, JSON_COMPACT | JSON_SORT_KEYS)) {
 		LOGERR("MULTIAUX: Failed writing candidate %s", path);
@@ -886,8 +893,7 @@ static void multiaux_submit_candidate(ckpool_t *ckp, const workbase_t *wb,
 	LOGWARNING("MULTIAUX: Candidate diff %.8f parent=%s VMESH=%s FB=%s",
 		   diff, parent_hash, wb->vmesh_child_hash, wb->fb_child_hash);
 
-	snprintf(command, sizeof(command), "%s %s", ckp->multiauxsubmit, path);
-	rc = system(command);
+	rc = auxpow_run_helper(ckp->multiauxsubmit, path);
 
 	if (rc)
 		LOGERR("MULTIAUX: submit helper returned rc=%d for %s", rc, path);
@@ -6178,40 +6184,16 @@ test_blocksolve(const stratum_instance_t *client, const workbase_t *wb, const uc
 	ts_t ts_now;
 	bool ret;
 
-	/*
-	 * VARGATECH AuxPoW:
-	 * test the exact same Bitcoin parent share independently of Bitcoin's
-	 * own network target.  In multi-Aux mode the helper performs exact
-	 * integer target checks for both children and submits VMESH, FB, or both.
-	 */
-	if (wb->fbmerged && wb->vmeshmerged &&
-	    wb->fb_network_diff > 0 && wb->vmesh_network_diff > 0) {
-		double childdiff = wb->vmesh_network_diff;
-
-		if (wb->fb_network_diff < childdiff)
-			childdiff = wb->fb_network_diff;
-
-		if (unlikely(diff >= childdiff * 0.999))
-			multiaux_submit_candidate(ckp, wb, data, hash,
-						  coinbase, cblen, diff);
-	} else if (wb->vmeshmerged && wb->vmesh_network_diff > 0) {
-		double vmeshdiff = wb->vmesh_network_diff * 0.999;
-
-		if (unlikely(diff >= vmeshdiff))
-			vmesh_submit_candidate(ckp, wb, data, hash,
-					     coinbase, cblen, diff);
-	}
-
-	/* Existing Bitcoin blocksolve path remains unchanged. */
-	/* Submit anything over 99.9% of the diff in case of rounding errors */
-	network_diff = sdata->current_workbase->network_diff * 0.999;
+	/* The submitted header belongs to wb, not the current job.
+	 * Prioritize the Bitcoin candidate before any local child helper. */
+	network_diff = wb->network_diff * 0.999;
 	if (likely(diff < network_diff))
-		return;
+		goto child_candidates;
 
 	LOGWARNING("Possible %sblock solve diff %lf !", stale ? "stale share " : "", diff);
 	/* Can't submit a block in proxy mode without the transactions */
 	if (!ckp->node && wb->proxy)
-		return;
+		goto child_candidates;
 
 	ts_realtime(&ts_now);
 	sprintf(cdfield, "%lu,%lu", ts_now.tv_sec, ts_now.tv_nsec);
@@ -6259,6 +6241,31 @@ test_blocksolve(const stratum_instance_t *client, const workbase_t *wb, const uc
 		block_reject(val);
 
 	json_decref(val);
+
+child_candidates:
+	/*
+	 * VARGATECH AuxPoW:
+	 * test the exact same Bitcoin parent share independently of Bitcoin's
+	 * own network target.  In multi-Aux mode the helper performs exact
+	 * integer target checks for both children and submits VMESH, FB, or both.
+	 */
+	if (wb->fbmerged && wb->vmeshmerged &&
+	    wb->fb_network_diff > 0 && wb->vmesh_network_diff > 0) {
+		double childdiff = wb->vmesh_network_diff;
+
+		if (wb->fb_network_diff < childdiff)
+			childdiff = wb->fb_network_diff;
+
+		if (unlikely(diff >= childdiff * 0.999))
+			multiaux_submit_candidate(ckp, wb, data, hash,
+						  coinbase, cblen, diff);
+	} else if (wb->vmeshmerged && wb->vmesh_network_diff > 0) {
+		double vmeshdiff = wb->vmesh_network_diff * 0.999;
+
+		if (unlikely(diff >= vmeshdiff))
+			vmesh_submit_candidate(ckp, wb, data, hash,
+					     coinbase, cblen, diff);
+	}
 }
 
 /* Entered with instance_lock held */

@@ -9,4 +9,4 @@ Algorithm    : SHA-256d
 Mode         : AuxPoW merged mining
 
 Project:
-https://vargacoin.com/
+https://vargamesh.com/
