@@ -1472,19 +1472,19 @@ static void parse_config(ckpool_t *ckp)
 
 	if (ckp->vmeshmerged) {
 		if (!ckp->vmeshstate)
-			quit(0, "VMESH merged enabled but vmeshstate is missing");
+			quit(1, "VMESH merged enabled but vmeshstate is missing");
 		if (!ckp->vmeshcanddir)
-			quit(0, "VMESH merged enabled but vmeshcanddir is missing");
-		if (!ckp->vmeshsubmit)
-			quit(0, "VMESH merged enabled but vmeshsubmit is missing");
+			quit(1, "VMESH merged enabled but vmeshcanddir is missing");
+		if (!ckp->vmeshsubmit || ckp->vmeshsubmit[0] != '/')
+			quit(1, "VMESH merged enabled but vmeshsubmit must be an absolute executable filename");
 
 		if (ckp->fbmerged) {
 			if (!ckp->multiauxstate)
-				quit(0, "Fractal merged enabled but multiauxstate is missing");
+				quit(1, "Fractal merged enabled but multiauxstate is missing");
 			if (!ckp->multiauxcanddir)
-				quit(0, "Fractal merged enabled but multiauxcanddir is missing");
-			if (!ckp->multiauxsubmit)
-				quit(0, "Fractal merged enabled but multiauxsubmit is missing");
+				quit(1, "Fractal merged enabled but multiauxcanddir is missing");
+			if (!ckp->multiauxsubmit || ckp->multiauxsubmit[0] != '/')
+				quit(1, "Fractal merged enabled but multiauxsubmit must be an absolute executable filename");
 
 			LOGWARNING("VargaTech BTC+VMESH+FB AUTO merged mining ENABLED (BTC+VMESH fallback while Fractal unavailable)");
 			LOGNOTICE("Multi-Aux state: %s", ckp->multiauxstate);
@@ -1495,7 +1495,7 @@ static void parse_config(ckpool_t *ckp)
 			LOGNOTICE("VMESH candidate dir: %s", ckp->vmeshcanddir);
 		}
 	} else if (ckp->fbmerged) {
-		quit(0, "Fractal merged mining requires vmeshmerged=true");
+		quit(1, "Fractal merged mining requires vmeshmerged=true");
 	}
 	json_get_int(&ckp->blockpoll, json_conf, "blockpoll");
 	json_get_int(&ckp->nonce1length, json_conf, "nonce1length");

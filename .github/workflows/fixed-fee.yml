@@ -1,9 +1,11 @@
-name: Fixed Bitcoin developer fee and CKPool build
+name: CKPool AuxPoW safety and build
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
 
 jobs:
   check:
@@ -18,6 +20,13 @@ jobs:
         run: |
           cc -std=gnu11 -Wall -Wextra -Werror -Isrc tests/test_fixed_fee.c -o /tmp/test-fixed-fee
           /tmp/test-fixed-fee
+      - name: AuxPoW boundary regression
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Werror -Isrc tests/test_auxpow_safety.c -o /tmp/test-auxpow-safety
+          /tmp/test-auxpow-safety
+          python3 tests/test_auxpow_integration.py
+      - name: Verify source checksums
+        run: sha256sum -c SHA256SUMS
       - name: Configuration bypass regression
         run: |
           python3 - <<'PY'
@@ -36,3 +45,5 @@ jobs:
           ./autogen.sh
           ./configure
           make -j2
+      - name: Verify CLI entrypoint
+        run: ./src/ckpool -h
